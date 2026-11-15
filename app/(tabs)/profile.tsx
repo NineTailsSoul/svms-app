@@ -1,9 +1,10 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import React from 'react';
-import { Alert as RNAlert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Card } from '../../src/components/Card';
 import { ScreenHeader } from '../../src/components/ScreenHeader';
 import { SectionLabel } from '../../src/components/SectionLabel';
+import { ThemedDialog } from '../../src/components/ThemedDialog';
 import { STATION, VEHICLE } from '../../src/config';
 import { PRESENTATION_MODE } from '../../src/config/release';
 import { useApp } from '../../src/store/AppContext';
@@ -46,6 +47,7 @@ const initials = (name: string) =>
 
 export default function ProfileScreen() {
   const { settings, setSettings, mode } = useApp();
+  const [signOutInfo, setSignOutInfo] = useState(false);
 
   return (
     <View style={styles.screen}>
@@ -71,28 +73,28 @@ export default function ProfileScreen() {
           <Row label="Control room" value={STATION.phone} />
         </Card>
 
-        <Card>
-          <SectionLabel text="Enforcement" />
-          <Stepper
-            label="Speed limit"
-            value={settings.limit}
-            unit="km/h"
-            onMinus={() => setSettings({ limit: Math.max(20, settings.limit - 5) })}
-            onPlus={() => setSettings({ limit: Math.min(120, settings.limit + 5) })}
-          />
-        </Card>
+
 
         <Card>
           <SectionLabel text="System" />
-          <Row label="Monitored vehicle" value={VEHICLE.plate} />
+
           {!PRESENTATION_MODE && <Row label="Data source" value={mode === 'demo' ? 'Test data' : 'Firebase Realtime Database'} />}
           <Row label="App version" value="1.0.0" />
         </Card>
 
-        <Pressable style={styles.signOut} onPress={() => RNAlert.alert('Sign out', 'Sign-in is not enabled in this prototype.')}>
+        <Pressable style={styles.signOut} onPress={() => setSignOutInfo(true)}>
           <Text style={styles.signOutText}>Sign out</Text>
         </Pressable>
       </ScrollView>
+
+      <ThemedDialog
+        visible={signOutInfo}
+        icon="logout"
+        title="Sign out"
+        message="Sign-in is not enabled in this prototype."
+        buttons={[{ label: 'OK', onPress: () => setSignOutInfo(false) }]}
+        onClose={() => setSignOutInfo(false)}
+      />
     </View>
   );
 }

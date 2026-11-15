@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { CarView } from '../../src/components/CarView';
+import { CarModelView } from '../../src/components/CarModelView';
 import { Card } from '../../src/components/Card';
 import { PhaseBanner } from '../../src/components/PhaseBanner';
 import { ScreenHeader } from '../../src/components/ScreenHeader';
@@ -26,13 +26,14 @@ function Axis({ label, value }: { label: string; value: number }) {
 export default function TelemetryScreen() {
   const { telemetry, speedHistory, settings, location, locationOk, mode, setDemoSpeed } = useApp();
   const { speed, pitch, roll, yaw } = telemetry;
+  const [scrollOn, setScrollOn] = useState(true); // paused while the car is being dragged
   const locLabel = location ? 'Locked' : PRESENTATION_MODE || locationOk ? 'Acquiring' : 'Unavailable';
   const locColor = location ? colors.success : colors.warning;
 
   return (
     <View style={styles.screen}>
       <ScreenHeader title="Telemetry" subtitle="Live from the vehicle unit" right={<StatusPill />} />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView scrollEnabled={scrollOn} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <PhaseBanner />
 
         <Card style={{ alignItems: 'center' }}>
@@ -50,7 +51,7 @@ export default function TelemetryScreen() {
         <Card>
           <SectionLabel text="Vehicle attitude" />
           <View style={{ alignItems: 'center' }}>
-            <CarView pitch={pitch} roll={roll} yaw={yaw} size={280} />
+            <CarModelView pitch={pitch} roll={roll} yaw={yaw} size={280} onTouching={(t) => setScrollOn(!t)} />
           </View>
           <View style={styles.axes}>
             <Axis label="Pitch" value={pitch} />

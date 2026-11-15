@@ -1,9 +1,10 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
-import { Alert as RNAlert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ScreenHeader } from '../../src/components/ScreenHeader';
 import { StatTile } from '../../src/components/StatTile';
 import { TextTabs } from '../../src/components/TextTabs';
+import { ThemedDialog } from '../../src/components/ThemedDialog';
 import { ViolationRow } from '../../src/components/ViolationRow';
 import { useApp } from '../../src/store/AppContext';
 import { colors, radius } from '../../src/theme/colors';
@@ -21,6 +22,7 @@ export default function HistoryScreen() {
   const { alerts, cases, openAlert, clearAlerts } = useApp();
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
+  const [askClear, setAskClear] = useState(false);
 
   const filtered = useMemo(() => {
     const s = q.replace(/\s/g, '').toLowerCase();
@@ -37,12 +39,6 @@ export default function HistoryScreen() {
   const avgOver = alerts.length ? Math.round(alerts.reduce((t, a) => t + (a.speed - a.limit), 0) / alerts.length) : 0;
   const resolved = alerts.filter((a) => cases[a.id]?.status === 'completed').length;
 
-  const confirmClear = () =>
-    RNAlert.alert('Clear history', 'Delete all recorded violations?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete all', style: 'destructive', onPress: () => clearAlerts() },
-    ]);
-
   const filtering = q || filter !== 'all';
 
   return (
@@ -52,7 +48,7 @@ export default function HistoryScreen() {
         subtitle={`${alerts.length} violations · ${resolved} resolved`}
         right={
           alerts.length > 0 ? (
-            <Pressable onPress={confirmClear} hitSlop={10} style={styles.clear}>
+            <Pressable onPress={() => setAskClear(true)} hitSlop={10} style={styles.clear}>
               <MaterialCommunityIcons name="trash-can-outline" size={20} color={colors.textSecondary} />
             </Pressable>
           ) : undefined
@@ -100,6 +96,26 @@ export default function HistoryScreen() {
         renderItem={({ item }) => (
           <ViolationRow alert={item} status={cases[item.id]?.status ?? 'new'} onPress={() => openAlert(item)} />
         )}
+      />
+
+      <ThemedDialog
+        visible={askClear}
+        icon="trash-can-outline"
+        tint={colors.danger}
+        title="Clear history"
+        message="Delete all recorded violations and their cases? This cannot be undone."
+        buttons={[
+          { label: 'Cancel', kind: 'ghost', onPress: () => setAskClear(false) },
+          {
+            label: 'Delete all',
+            kind: 'danger',
+            onPress: () => {
+              setAskClear(false);
+              clearAlerts();
+            },
+          },
+        ]}
+        onClose={() => setAskClear(false)}
       />
     </View>
   );

@@ -1,6 +1,6 @@
 // All app-wide constants live here. Change plate / limits / station for the demo.
 export const VEHICLE = {
-  plate: 'DL 01 AB 1234',
+  plate: 'DL 1A B2345',   // was 'DL 01 AB 1234'
   model: 'Test vehicle',
 };
 
