@@ -2,9 +2,9 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAI, getGenerativeModel, GoogleAIBackend, Schema, ThinkingLevel } from 'firebase/ai';
 import { firebaseConfig } from '../config/firebase.config';
 
-// The AI model that reads the photo. The "lite" one answered in 2 s in your speed test; the normal one took 10 s.
-// If reads are wrong, try 'gemini-3.5-flash' instead.
-const PLATE_MODEL = 'gemini-3.5-flash-lite';
+// The AI model that reads the photo. The normal flash model reads text better than lite.
+// The photo is now a small crop, so it should be fast enough. If it is too slow, try 'gemini-3.5-flash-lite'.
+const PLATE_MODEL = 'gemini-3.5-flash';
 // Reading a plate needs no deep reasoning; less "thinking" = much faster. If the card shows an error about
 // thinking, change MINIMAL to LOW.
 const THINKING = ThinkingLevel.MINIMAL;
@@ -13,14 +13,15 @@ export type PlateResult = { allow: boolean; reason: string; plate: string | null
 
 // "DL 01 AB-1234" -> "DL01AB1234". O/0 and I/1 count as the same letter because readers mix them up.
 const canon = (s: unknown) =>
-  String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/I/g, '1');
+String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/I/g, '1');
 
 const PROMPT =
-  'You check photos for a traffic-police app. Decide whether the photo clearly shows a vehicle number plate ' +
-  '(registration plate) and read it. is_number_plate is true ONLY if a number plate is clearly visible. ' +
-  'For any other photo (people, rooms, screens, random objects, or a plate too blurry to read) it is false. ' +
-  'plate_text is the characters printed on the plate, exactly as shown, or null if there is no readable plate. ' +
-  'Do not guess characters you cannot see.';
+'You read vehicle registration plates (Indian plates, e.g. DL 8C AF 1234, or two-line plates) for a traffic-police app. ' +
+'The image is a close-up crop of the area where a number plate should be, so look carefully at the whole image. ' +
+'is_number_plate is true if any vehicle registration plate is visible, even if it is slightly blurry, tilted, dirty or in shadow. ' +
+'Set it to false only if there is clearly no plate at all. ' +
+'plate_text is all the plate characters on one line, with no spaces. For a two-line plate, join the top line then the bottom line. ' +
+'Make your best reading of every character, even blurry ones. Use null only if the plate cannot be read at all.';
 
 const _models: Record<string, ReturnType<typeof getGenerativeModel>> = {};
 function model(name: string = PLATE_MODEL) {
@@ -34,7 +35,7 @@ function model(name: string = PLATE_MODEL) {
         responseSchema: Schema.object({
           properties: {
             is_number_plate: Schema.boolean(),
-            plate_text: Schema.string({ nullable: true }),
+                                      plate_text: Schema.string({ nullable: true }),
           },
         }),
         temperature: 0,
@@ -55,9 +56,19 @@ export async function checkPlate(base64: string, mimeType: string, expectedPlate
     console.log('[plate] AI saw', JSON.stringify(ai), '| expected', expectedPlate);
 
     if (!ai.is_number_plate) return { allow: false, reason: 'No number plate found in the photo', plate: null };
+
     const read = canon(ai.plate_text);
     if (!read) return { allow: false, reason: 'Plate found but not readable. Retake the photo closer', plate: null };
-    if (read !== canon(expectedPlate)) return { allow: false, reason: 'Plate does not match this vehicle', plate: ai.plate_text ?? null };
+
+    const want = canon(expectedPlate);
+    // allow 1 wrong character (AI sometimes confuses 8/B, 5/S, 2/Z...) when the length is the same
+    let diff = 0;
+    if (read.length === want.length) {
+      for (let i = 0; i < read.length; i++) if (read[i] !== want[i]) diff++;
+    }
+    const same = read === want || (read.length === want.length && diff <= 1);
+
+    if (!same) return { allow: false, reason: 'Plate does not match this vehicle', plate: ai.plate_text ?? null };
     return { allow: true, reason: 'Plate matches', plate: ai.plate_text ?? null };
   } catch (e: any) {
     console.warn('[plate] check failed', e);

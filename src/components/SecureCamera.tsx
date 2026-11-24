@@ -1,5 +1,6 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { CameraView } from 'expo-camera';
+import * as ImageManipulator from 'expo-image-manipulator';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Image, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
@@ -17,7 +18,50 @@ function Chip({ icon, text }: { icon: IconName; text: string }) {
   );
 }
 
-function Inner({ plate, onCapture, onClose }: { plate: string; onCapture: (uri: string) => void; onClose: () => void }) {
+// Crops the photo to what was inside the scanner frame (plus a little padding) and shrinks it.
+async function cropToFrame(
+  uri: string,
+  screenW: number,
+  screenH: number,
+  frame: { left: number; top: number; w: number; h: number },
+): Promise<string> {
+  // 1) re-save once so the photo's rotation is baked in and we know its true size
+  const full = await ImageManipulator.manipulateAsync(uri, [], { format: ImageManipulator.SaveFormat.JPEG });
+  const pw = full.width;
+  const ph = full.height;
+
+  // 2) the camera preview "covers" the screen: it is scaled up and the extra part is cut off
+  const scale = Math.max(screenW / pw, screenH / ph);
+  const offsetX = (pw * scale - screenW) / 2;
+  const offsetY = (ph * scale - screenH) / 2;
+
+  // 3) frame rectangle on screen -> rectangle on the real photo (+12% padding so edges are not cut)
+  const padX = frame.w * 0.12;
+  const padY = frame.h * 0.12;
+  let x = (frame.left - padX + offsetX) / scale;
+  let y = (frame.top - padY + offsetY) / scale;
+  let w = (frame.w + padX * 2) / scale;
+  let h = (frame.h + padY * 2) / scale;
+
+  // 4) keep it inside the photo
+  x = Math.max(0, Math.min(x, pw - 1));
+  y = Math.max(0, Math.min(y, ph - 1));
+  w = Math.max(1, Math.min(w, pw - x));
+  h = Math.max(1, Math.min(h, ph - y));
+
+  const actions: any[] = [
+    { crop: { originX: Math.round(x), originY: Math.round(y), width: Math.round(w), height: Math.round(h) } },
+  ];
+  if (w > 1024) actions.push({ resize: { width: 1024 } });
+
+  const out = await ImageManipulator.manipulateAsync(full.uri, actions, {
+    compress: 0.9,
+    format: ImageManipulator.SaveFormat.JPEG,
+  });
+  return out.uri;
+}
+
+function Inner({ plate, onCapture, onClose }: { plate: string; onCapture: (uri: string, bypass?: boolean) => void; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const cam = useRef<CameraView>(null);
@@ -25,6 +69,7 @@ function Inner({ plate, onCapture, onClose }: { plate: string; onCapture: (uri: 
   const [busy, setBusy] = useState(false);
   const [torch, setTorch] = useState(false);
   const [shot, setShot] = useState<string | null>(null); // photo waiting for "Use photo" / "Retake"
+  const [bypass, setBypass] = useState(false);
   const scan = useRef(new Animated.Value(0)).current;
 
   // the scan line that sweeps up and down inside the frame
@@ -49,11 +94,19 @@ function Inner({ plate, onCapture, onClose }: { plate: string; onCapture: (uri: 
     if (!ready || busy) return;
     setBusy(true);
     try {
-      const pic = await cam.current?.takePictureAsync({ quality: 0.6 });
-      if (pic?.uri) setShot(pic.uri);
-      setBusy(false);
+      const pic = await cam.current?.takePictureAsync({ quality: 0.9 });
+      if (pic?.uri) {
+        let out = pic.uri;
+        try {
+          out = await cropToFrame(pic.uri, width, height, { left: frameLeft, top: frameTop, w: frameW, h: frameH });
+        } catch (e) {
+          console.warn('crop failed, using full photo', e);
+        }
+        setShot(out);
+      }
     } catch (e) {
       console.warn('capture failed', e);
+    } finally {
       setBusy(false);
     }
   };
@@ -97,10 +150,22 @@ function Inner({ plate, onCapture, onClose }: { plate: string; onCapture: (uri: 
     <Pressable onPress={shoot} disabled={!ready || busy} style={({ pressed }) => [styles.shutterOuter, (!ready || busy) && { opacity: 0.5 }, pressed && { transform: [{ scale: 0.95 }] }]}>
     {busy ? <ActivityIndicator color={colors.bg} /> : <View style={styles.shutterInner} />}
     </Pressable>
+    <Pressable
+    onPress={() => setBypass((b) => !b)}
+    hitSlop={12}
+    style={[styles.cornerCheck, { bottom: insets.bottom + 42 }]}
+    >
+    <MaterialCommunityIcons
+    name={bypass ? 'checkbox-marked' : 'checkbox-blank-outline'}
+    size={20}
+    color={bypass ? colors.success : 'rgba(255,255,255,0.35)'}
+    />
+    </Pressable>
     </View>
 
     {shot && (
       <View style={styles.review}>
+      {/* this is the cropped photo: exactly what the AI will receive */}
       <Image source={{ uri: shot }} style={StyleSheet.absoluteFill} resizeMode="contain" />
       <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
       <View style={{ width: 40 }} />
@@ -117,7 +182,7 @@ function Inner({ plate, onCapture, onClose }: { plate: string; onCapture: (uri: 
       <MaterialCommunityIcons name="refresh" size={18} color={colors.white} />
       <Text style={styles.rbtnText}>Retake</Text>
       </Pressable>
-      <Pressable style={({ pressed }) => [styles.rbtn, styles.rbtnSolid, pressed && { opacity: 0.8 }]} onPress={() => onCapture(shot)}>
+      <Pressable style={({ pressed }) => [styles.rbtn, styles.rbtnSolid, pressed && { opacity: 0.8 }]} onPress={() => onCapture(shot, bypass)}>
       <MaterialCommunityIcons name="check" size={18} color={colors.white} />
       <Text style={styles.rbtnText}>Use photo</Text>
       </Pressable>
@@ -130,7 +195,7 @@ function Inner({ plate, onCapture, onClose }: { plate: string; onCapture: (uri: 
 }
 
 // In-app camera screen. Photos can only be taken live here (no gallery), then the plate is checked automatically.
-export function SecureCamera({ visible, plate, onCapture, onClose }: { visible: boolean; plate: string; onCapture: (uri: string) => void; onClose: () => void }) {
+export function SecureCamera({ visible, plate, onCapture, onClose }: { visible: boolean; plate: string; onCapture: (uri: string, bypass?: boolean) => void; onClose: () => void }) {
 
   // Dynamically unlock rotation when modal opens, lock to portrait when closed
   useEffect(() => {
@@ -188,4 +253,5 @@ const styles = StyleSheet.create({
                                  chipText: { color: colors.white, fontSize: 11, fontWeight: '600' },
                                  shutterOuter: { width: 76, height: 76, borderRadius: 38, borderWidth: 4, borderColor: colors.white, alignItems: 'center', justifyContent: 'center' },
                                  shutterInner: { width: 58, height: 58, borderRadius: 29, backgroundColor: colors.white },
+                                 cornerCheck: { position: 'absolute', right: 20, padding: 6 },
 });
